@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bend Gallery | 名画を集めるジャンプゲーム</title>
   <link rel="stylesheet" href="style.css">
+  <script src="assets/artworks.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
@@ -20,18 +21,19 @@
       </div>
     </header>
 
-    <div id="play-layout" class="play-layout">
+    <div>
       <section class="card stage" aria-labelledby="stage-heading">
         <header class="card-header">
-          <h2 id="stage-heading">ジャンプステージ</h2>
+          <h2 id="stage-heading">絵画ステージ</h2>
+          <output class="piece-count" id="piece-count" aria-label="獲得ピース数"></output>
           <button id="back-button" type="button" class="quiet-button" hidden>難易度選択に戻る</button>
         </header>
         <div class="stage-window">
-          <canvas id="stage" width="640" height="560" tabindex="-1" aria-label="足場を登るゲーム画面"></canvas>
+          <canvas id="stage" width="640" height="460" tabindex="-1" aria-label="足場を登りながら下から絵画を完成させるゲーム画面"></canvas>
           <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
             <div>
               <h2 id="title-heading">難易度を選ぶ</h2>
-              <p>足場に着地するたびに、絵画のピースがひとつ現れます。</p>
+              <p>毎回ランダムに選ばれる名画を、足場を登って完成させよう。</p>
               <div class="modes">
                 <button type="button" data-mode="easy"><strong>EASY</strong><span>ミスしたら直前の足場へ</span></button>
                 <button type="button" data-mode="hard"><strong>HARD</strong><span>落ちた場所から登り直す</span></button>
@@ -39,7 +41,7 @@
             </div>
           </section>
         </div>
-        <div class="stage-controls">
+        <div id="stage-controls" class="stage-controls">
           <div class="gauge">
             <label for="charge">ジャンプ力</label>
             <progress id="charge" max="100" value="0"></progress>
@@ -49,21 +51,9 @@
           <p id="play-status" class="play-status" role="status">難易度を選ぶとスタートします。</p>
         </div>
       </section>
-
-      <section class="card gallery" aria-labelledby="gallery-heading">
-        <header class="card-header">
-          <h2 id="gallery-heading">絵画の完成まで</h2>
-          <output class="piece-count" id="piece-count" aria-label="獲得ピース数"></output>
-        </header>
-        <figure class="gallery-body">
-          <canvas id="painting" width="704" height="561" aria-label="絵画の分割プレビュー"></canvas>
-          <figcaption>初めて着地した足場からピースを獲得できます。</figcaption>
-        </figure>
-      </section>
     </div>
 
     <section id="clear-screen" class="card clear-screen" aria-labelledby="clear-heading" hidden>
-      <figure class="clear-figure"><img id="completed-painting" alt=""></figure>
       <div class="clear-copy">
         <h2 id="clear-heading" tabindex="-1">絵画が完成しました</h2>
         <dl class="art-info">
