@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bend Gallery | 名画を集めるジャンプゲーム</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="app">
+    <header class="masthead">
+      <div>
+        <h1>Bend Gallery</h1>
+        <p>指先で跳ねて、名画を完成させる。</p>
+      </div>
+      <div class="device">
+        <button type="button" class="quiet-button" disabled>micro:bit 接続</button>
+        <span>キーボード版</span>
+      </div>
+    </header>
+
+    <div id="play-layout" class="play-layout">
+      <section class="card stage" aria-labelledby="stage-heading">
+        <header class="card-header">
+          <h2 id="stage-heading">ジャンプステージ</h2>
+          <button id="back-button" type="button" class="quiet-button" hidden>難易度選択に戻る</button>
+        </header>
+        <div class="stage-window">
+          <canvas id="stage" width="640" height="560" tabindex="-1" aria-label="足場を登るゲーム画面"></canvas>
+          <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
+            <div>
+              <h2 id="title-heading">難易度を選ぶ</h2>
+              <p>足場に着地するたびに、絵画のピースがひとつ現れます。</p>
+              <div class="modes">
+                <button type="button" data-mode="easy"><strong>EASY</strong><span>ミスしたら直前の足場へ</span></button>
+                <button type="button" data-mode="hard"><strong>HARD</strong><span>落ちた場所から登り直す</span></button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="stage-controls">
+          <div class="gauge">
+            <label for="charge">ジャンプ力</label>
+            <progress id="charge" max="100" value="0"></progress>
+            <output id="charge-value" for="charge">0%</output>
+          </div>
+          <p class="key-guide"><kbd>←</kbd> <kbd>→</kbd> 移動　<kbd>Space</kbd> 長押しでためる・離すと跳ぶ</p>
+          <p id="play-status" class="play-status" role="status">難易度を選ぶとスタートします。</p>
+        </div>
+      </section>
+
+      <section class="card gallery" aria-labelledby="gallery-heading">
+        <header class="card-header">
+          <h2 id="gallery-heading">絵画の完成まで</h2>
+          <output class="piece-count" id="piece-count" aria-label="獲得ピース数"></output>
+        </header>
+        <figure class="gallery-body">
+          <canvas id="painting" width="704" height="561" aria-label="絵画の分割プレビュー"></canvas>
+          <figcaption>初めて着地した足場からピースを獲得できます。</figcaption>
+        </figure>
+      </section>
+    </div>
+
+    <section id="clear-screen" class="card clear-screen" aria-labelledby="clear-heading" hidden>
+      <figure class="clear-figure"><img id="completed-painting" alt=""></figure>
+      <div class="clear-copy">
+        <h2 id="clear-heading" tabindex="-1">絵画が完成しました</h2>
+        <dl class="art-info">
+          <div><dt>作品名</dt><dd id="art-title"></dd></div>
+          <div><dt>作者</dt><dd id="art-artist"></dd></div>
+          <div><dt>制作年</dt><dd id="art-year"></dd></div>
+        </dl>
+        <p><a id="art-source"></a></p>
+        <button id="replay-button" type="button" class="primary-button">もう一度遊ぶ</button>
+      </div>
+    </section>
+    <p id="asset-error" class="asset-error" role="status" hidden></p>
+  </main>
+</body>
+</html>
