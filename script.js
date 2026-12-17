@@ -6,7 +6,9 @@ const SETTINGS = {
   moveSpeed: 365,
   minJumpSpeed: 250,
   maxJumpSpeed: 510,
+  sensorJumpHeightScale: 1.3,
   chargeSeconds: 0.85,
+  fullChargeGlowSeconds: 0.38,
   stepSeconds: 1 / 120,
   easyReturnDrop: 18,
   cameraAnchor: 0.46,
@@ -19,16 +21,18 @@ const SETTINGS = {
   floorY: 406,
   muralMaxHeight: 459,
   character: {
-    image: "", // 空欄なら図形。差し替える場合は透過 PNG などのパスを指定する。
+    image: "", // 空欄なら絵筆。差し替える場合は透過 PNG などのパスを指定する。
     width: 32,
     height: 38,
-    color: "#f2c485",
+    handleColor: "#285a7a",
+    handleExtension: 5.4,
     jumpStretch: 0.23,
   },
 };
 const DIFFICULTIES = {
   easy: { autoReturn: true, showFuturePlatforms: true },
   hard: { autoReturn: false, showFuturePlatforms: false },
+  practice: { autoReturn: false, showFuturePlatforms: true },
 };
 
 // 縦横比に合わせて、一段の足場の数と段数を決める。
@@ -207,31 +211,41 @@ let lastTime = null;
 let accumulated = 0;
 
 function newGame(mode = null, artwork = null, image = null) {
+  const practice = mode === "practice";
   const aspect = image ? image.naturalWidth / image.naturalHeight : 1.25;
   const mural = makeMural(aspect);
   const shape = getRouteShape(aspect);
   const seed = artworkSeed(artwork);
-  const platforms = createPlatforms(mural, shape, seed, createDetailSampler(image), Boolean(mode));
-  const first = platforms[0];
-  const firstCenter = first.x + first.width / 2;
-  let startSide = seed % 2 ? 1 : -1;
-  if (first.column === 0) startSide = -1;
-  if (first.column === shape.columns - 1) startSide = 1;
-  const halfWidth = SETTINGS.character.width / 2;
-  const startX = clamp(firstCenter + startSide * (40 + seed % 30), halfWidth, stage.width - halfWidth);
+  // 試し跳びでは左右の足場で、作品を使わずに着地まで確認できる。
+  const platforms = practice ? [
+    { x: 120, y: floor.y - 68, width: 115, piece: null },
+    { x: stage.width - 235, y: floor.y - 68, width: 115, piece: null },
+  ] : createPlatforms(mural, shape, seed, createDetailSampler(image), Boolean(mode));
+  let startX = stage.width / 2;
+  let facing = 1;
+  if (!practice) {
+    const first = platforms[0];
+    const firstCenter = first.x + first.width / 2;
+    let startSide = seed % 2 ? 1 : -1;
+    if (first.column === 0) startSide = -1;
+    if (first.column === shape.columns - 1) startSide = 1;
+    const halfWidth = SETTINGS.character.width / 2;
+    startX = clamp(firstCenter + startSide * (40 + seed % 30), halfWidth, stage.width - halfWidth);
+    facing = Math.sign(firstCenter - startX) || 1;
+  }
   return {
     mode,
     phase: mode ? "playing" : "title",
     artwork, image, mural, startX, columns: shape.columns, rows: shape.rows,
-    pieceTotal: platforms.length,
+    pieceTotal: practice ? 0 : platforms.length,
     surfaces: [...platforms, floor],
     pieces: new Set(),
     reveals: new Map(),
     endingElapsed: 0,
     player: {
       x: startX, y: floor.y, velocityY: 0,
-      support: floor, checkpoint: floor, facing: Math.sign(firstCenter - startX) || 1,
-      charge: 0, charging: false, stretch: 0,
+      support: floor, checkpoint: floor, facing,
+      charge: 0, chargeSource: null, chargeElapsed: 0, fullChargeGlow: 0, sensorArmed: false, stretch: 0,
     },
     cameraY: 0,
   };
@@ -242,22 +256,42 @@ function setStatus(message) {
   if (element.textContent !== message) element.textContent = message;
 }
 
+function setDebugOpen(open) {
+  byId("stage-controls").hidden = !open;
+  byId("debug-button").setAttribute("aria-expanded", String(open));
+}
+
 function showScreen(mode = null, artwork = null, image = null) {
+  const returning = Boolean(game);
+  const wasPracticing = game?.mode === "practice";
+  const practice = mode === "practice";
   if (game?.pendingArtwork) artworkBag.push(game.pendingArtwork);
   keys.clear();
   accumulated = 0;
   game = newGame(mode, artwork, image);
   byId("asset-error").hidden = true;
-  byId("stage-controls").hidden = false;
+  byId("load-status").hidden = true;
+  byId("replay-status").hidden = true;
+  byId("replay-button").disabled = false;
+  const playView = byId("play-view");
+  playView.hidden = !mode;
+  playView.classList.toggle("is-practice", practice);
+  playView.setAttribute("aria-label", practice ? "試し跳び" : "絵画ステージ");
+  byId("practice-guide").hidden = !practice;
+  byId("piece-progress").hidden = practice;
+  stage.setAttribute("aria-label", practice ? "左右に移動してジャンプを試す画面" : "足場を登りながら下から絵画を完成させるゲーム画面");
+  byId("play-toolbar").hidden = !mode;
   byId("clear-screen").hidden = true;
   byId("title-screen").hidden = Boolean(mode);
-  byId("back-button").hidden = !mode;
-  setStatus(mode ? `${mode.toUpperCase()} · 光っている足場を下から順に登ります。` : "難易度を選ぶとスタートします。");
+  document.querySelectorAll("[data-mode]").forEach((button) => { button.disabled = false; });
+  setDebugOpen(practice);
+  setStatus(mode && !practice ? `${mode.toUpperCase()} · プレイ中` : "");
   updatePieceCount();
   updateChargeGauge();
   drawStage();
   if (mode) stage.focus({ preventScroll: true });
-  else document.querySelector("[data-mode]").focus({ preventScroll: true });
+  else if (wasPracticing) byId("practice-button").focus();
+  else if (returning) document.querySelector("[data-mode]").focus({ preventScroll: true });
 }
 
 // 残りの作品からランダムに選び、すべて遊ぶまで同じ作品は出さない。
@@ -273,16 +307,27 @@ function pickArtwork(attempted) {
 }
 
 function startGame(mode) {
-  showScreen();
+  const replay = game.phase === "cleared";
+  if (replay) {
+    if (byId("replay-button").disabled) return;
+    byId("replay-button").disabled = true;
+    byId("replay-status").textContent = "次の作品を読み込んでいます。";
+    byId("replay-status").hidden = false;
+  } else {
+    showScreen();
+    byId("load-status").hidden = false;
+    document.querySelectorAll("[data-mode]").forEach((button) => { button.disabled = true; });
+  }
   const loading = game;
-  byId("title-screen").hidden = true;
-  byId("back-button").hidden = false;
-  byId("back-button").focus({ preventScroll: true });
-  setStatus("作品を読み込んでいます。");
   const attempted = new Set();
   function tryImage() {
     if (game !== loading) return;
     if (attempted.size === ARTWORKS.length) {
+      if (replay) {
+        byId("replay-button").disabled = false;
+        byId("replay-status").textContent = "作品を読み込めませんでした。もう一度お試しください。";
+        return;
+      }
       showScreen();
       const error = byId("asset-error");
       error.textContent = "作品画像を読み込めませんでした。画像ファイルがあるか確認してください。";
@@ -298,6 +343,7 @@ function startGame(mode) {
       loading.pendingArtwork = null;
       lastArtwork = artwork;
       showScreen(mode, artwork, image);
+      if (replay) stage.scrollIntoView({ block: "start" });
     });
     image.addEventListener("error", () => {
       if (game !== loading) return;
@@ -312,9 +358,8 @@ function startGame(mode) {
 function showClearScreen() {
   game.phase = "cleared";
   keys.clear();
-  byId("stage-controls").hidden = true;
-  byId("back-button").hidden = true;
-  byId("clear-screen").hidden = false;
+  setDebugOpen(false);
+  byId("play-toolbar").hidden = true;
   const { title, artist, year, source, license } = game.artwork;
   byId("art-title").textContent = title;
   byId("art-artist").textContent = artist;
@@ -322,6 +367,7 @@ function showClearScreen() {
   byId("art-source").textContent = `Wikimedia Commons（${license}）`;
   byId("art-source").href = source;
   drawStage();
+  byId("clear-screen").hidden = false;
   byId("clear-heading").focus({ preventScroll: true });
 }
 
@@ -368,23 +414,56 @@ function playPieceSound() {
 }
 
 // 入力の受付とゲーム物理を分ける。今後は別の入力源からもこの操作を呼べる。
-function beginCharge() {
-  if (game.phase === "playing" && game.player.support) game.player.charging = true;
+function beginCharge(source) {
+  if (game.phase === "playing" && game.player.support) game.player.chargeSource = source;
+}
+
+function setCharge(amount) {
+  const player = game.player;
+  const next = Math.min(1, amount);
+  // 最大に達した瞬間だけ光らせる。最大のまま保持しても繰り返さない。
+  if (next === 1 && player.charge < 1) player.fullChargeGlow = SETTINGS.fullChargeGlowSeconds;
+  player.charge = next;
 }
 
 function releaseJump() {
   const player = game.player;
-  if (game.phase !== "playing" || !player.charging || !player.support) return;
-  player.velocityY = -(SETTINGS.minJumpSpeed +
-    (SETTINGS.maxJumpSpeed - SETTINGS.minJumpSpeed) * player.charge);
+  if (game.phase !== "playing" || !player.chargeSource || !player.support) return;
+  const jumpSpeed = SETTINGS.minJumpSpeed + (SETTINGS.maxJumpSpeed - SETTINGS.minJumpSpeed) * player.charge;
+  // ジャンプの高さは初速の二乗に比例する。
+  const speedScale = player.chargeSource === "microbit" ? Math.sqrt(SETTINGS.sensorJumpHeightScale) : 1;
+  player.velocityY = -jumpSpeed * speedScale;
   player.support = null;
   player.stretch = 1;
   cancelCharge();
 }
 
 function cancelCharge() {
-  game.player.charging = false;
+  game.player.chargeSource = null;
   game.player.charge = 0;
+  game.player.chargeElapsed = 0;
+}
+
+const SENSOR_BEND_START = 0.12;
+const SENSOR_BEND_RELEASE = 0.08;
+
+function applySensor(input) {
+  const player = game.player;
+  if (!input || game.phase !== "playing") {
+    player.sensorArmed = false;
+    if (player.chargeSource === "microbit") cancelCharge();
+    return;
+  }
+  // 空中で伸ばしたことも記録し、着地前から曲げていれば着地直後にため始める。
+  if (input.bend <= SENSOR_BEND_RELEASE) player.sensorArmed = true;
+  if (!player.support) return;
+  if (input.bend <= SENSOR_BEND_RELEASE) {
+    if (player.chargeSource === "microbit") releaseJump();
+  } else if (input.bend >= SENSOR_BEND_START && player.sensorArmed && !player.chargeSource) {
+    beginCharge("microbit");
+    player.sensorArmed = false;
+  }
+  if (player.chargeSource === "microbit") setCharge(Math.max(input.bend, player.charge));
 }
 
 function keyboardDirection() {
@@ -437,13 +516,15 @@ function advancePlayer(dt, direction) {
   const previousX = player.x;
   const previousSupport = player.support;
   const halfWidth = SETTINGS.character.width / 2;
-  if (direction) player.facing = direction;
+  if (direction) player.facing = Math.sign(direction);
   player.x = clamp(player.x + direction * SETTINGS.moveSpeed * dt, halfWidth, stage.width - halfWidth);
   player.stretch = Math.max(0, player.stretch - dt * 5);
+  player.fullChargeGlow = Math.max(0, player.fullChargeGlow - dt);
 
   if (player.support) {
     if (overlaps(player.x, player.support)) {
-      if (player.charging) player.charge = Math.min(1, player.charge + dt / SETTINGS.chargeSeconds);
+      if (player.chargeSource) player.chargeElapsed += dt;
+      if (player.chargeSource === "keyboard") setCharge(player.charge + dt / SETTINGS.chargeSeconds);
       return;
     }
     player.support = null;
@@ -475,8 +556,9 @@ function advancePlayer(dt, direction) {
 
 function advanceCamera(dt) {
   // 普段は絵画の上端付近まで追従し、高く跳んだときだけ上に視界を広げる。
-  const { height, jumpStretch } = SETTINGS.character;
-  const visibleY = game.player.y - height * (1 + jumpStretch) - SETTINGS.cameraTopMargin;
+  const { height, handleExtension, jumpStretch } = SETTINGS.character;
+  const brushHeight = sprite?.complete && sprite.naturalWidth ? height : height + handleExtension;
+  const visibleY = game.player.y - brushHeight * (1 + jumpStretch) - SETTINGS.cameraTopMargin;
   const top = Math.min(0, game.mural.y - 24, visibleY - 32);
   const targetY = clamp(game.player.y - stage.height * SETTINGS.cameraAnchor, top, 0);
   game.cameraY += (targetY - game.cameraY) * (1 - Math.exp(-SETTINGS.cameraSpeed * dt));
@@ -495,7 +577,7 @@ function drawStage() {
   }
 
   field.translate(0, -Math.round(game.cameraY));
-  drawPainting();
+  if (game.mode !== "practice") drawPainting();
   drawStageObjects();
   field.restore();
 }
@@ -508,10 +590,25 @@ function drawEnding() {
   const endX = (stage.width - mural.width * fit) / 2 - mural.x * fit;
   const endY = (stage.height - mural.height * fit) / 2 - mural.y * fit;
   const startY = -Math.round(game.cameraY);
+  // 足場が消えるのに合わせて、展示室の明るい壁面を出す。
+  field.save();
+  field.globalAlpha *= clamp((progress - 0.42) / 0.58, 0, 1);
+  field.fillStyle = "#f1eee6";
+  field.fillRect(0, 0, stage.width, stage.height);
+  field.restore();
   // 着地したときのカメラ位置から、完成画が中央に収まる位置へ引く。
   field.translate(endX * eased, startY + (endY - startY) * eased);
   const scale = 1 + (fit - 1) * eased;
   field.scale(scale, scale);
+  // 画像の周囲にだけ細い青灰色の縁を置く。
+  field.save();
+  field.globalAlpha *= clamp((progress - 0.42) / 0.58, 0, 1);
+  field.strokeStyle = "#84969a";
+  field.lineWidth = 1 / scale;
+  const framePadding = 4 / scale;
+  field.strokeRect(mural.x - framePadding, mural.y - framePadding,
+    mural.width + framePadding * 2, mural.height + framePadding * 2);
+  field.restore();
   if (image.complete && image.naturalWidth > 0) {
     field.drawImage(image, mural.x, mural.y, mural.width, mural.height);
   } else {
@@ -538,7 +635,7 @@ function drawStageObjects() {
     const screenY = surface.y - game.cameraY;
     if (game.phase !== "pullback" && (screenY < -30 || screenY > stage.height)) continue;
     const collected = game.pieces.has(surface.piece);
-    const next = surface.piece === game.pieces.size;
+    const next = game.mode === "practice" || surface.piece === game.pieces.size;
     if (surface !== floor && !collected && !next) {
       if (!showFuturePlatforms) continue;
       field.strokeStyle = "#71807d";
@@ -546,34 +643,126 @@ function drawStageObjects() {
       continue;
     }
 
-    field.fillStyle = "#151e20";
-    field.fillRect(surface.x - 2, surface.y - 2, surface.width + 4, surface === floor ? stage.height : 12);
-    field.fillStyle = next ? "#ffe4a2" : collected ? "#e1d5b4" : "#64716f";
-    field.fillRect(surface.x, surface.y, surface.width, surface === floor ? stage.height : 8);
+    const { x, y, width } = surface;
+    if (surface === floor) {
+      field.fillStyle = "#64716f";
+      field.fillRect(x, y, width, stage.height);
+      continue;
+    }
+    // 上面の光を着地ラインに合わせ、下側に木枠の段差を描く。
+    field.fillStyle = "#29211d";
+    field.fillRect(x - 1, y, width + 2, 11);
+    field.fillStyle = next ? "#c69757" : "#745541";
+    field.fillRect(x, y + 1, width, 7);
+    field.fillStyle = next ? "#ffe6ac" : "#c9a87c";
+    field.fillRect(x, y, width, 2);
+    field.fillStyle = next ? "#9a6d3f" : "#533c31";
+    field.fillRect(x + 2, y + 6, width - 4, 2);
   }
   drawCharacter();
 }
 
 function drawCharacter() {
   const player = game.player;
-  const { width, height, color, jumpStretch } = SETTINGS.character;
-  const shape = player.stretch * jumpStretch - player.charge * 0.31;
+  const { width, height, handleColor, handleExtension, jumpStretch } = SETTINGS.character;
+  const shape = player.stretch * jumpStretch;
   const w = width * (1 - shape * 0.72);
   const h = height * (1 + shape);
   const x = player.x - w / 2;
   const y = player.y - h;
 
-  // 見た目だけを伸縮させ、衝突判定は一定の幅を使う。
+  // 絵筆の動きは描画にだけ反映し、着地位置は player.x / player.y のままにする。
   if (sprite?.complete && sprite.naturalWidth) {
     field.drawImage(sprite, x, y, w, h);
     return;
   }
-  field.fillStyle = "#182427";
-  field.fillRect(x - 2, y - 2, w + 4, h + 4);
-  field.fillStyle = color;
-  field.fillRect(x, y, w, h);
-  field.fillStyle = "#382c28";
-  field.fillRect(player.x + player.facing * w * 0.21 - 2, y + h * 0.28, 4, 6);
+  const stroke = reducedMotion?.matches ? 0 : Math.sin(player.chargeElapsed * 2 * Math.PI * 2);
+  const sweep = stroke * player.charge;
+  const bend = -sweep * 2.5 * player.facing;
+  const paintSaturation = 32 + player.charge * 37;
+  const paintLightness = 64 - player.charge * 32;
+  const pigment = `hsl(172, ${paintSaturation}%, ${paintLightness}%)`;
+
+  field.save();
+  field.translate(player.x + sweep * 2, player.y);
+  field.rotate(sweep * 0.075);
+  field.scale(player.facing * w / width, h / height);
+  field.strokeStyle = "#17242e";
+  field.lineWidth = 1.25;
+  field.lineJoin = "round";
+
+  // 細長い青い柄と銀色の口金で、絵筆の形が小さくても伝わるようにする。
+  field.fillStyle = handleColor;
+  field.beginPath();
+  field.moveTo(-4, -17);
+  field.lineTo(-3, -35 - handleExtension);
+  field.quadraticCurveTo(-3, -38 - handleExtension, 0, -38 - handleExtension);
+  field.quadraticCurveTo(3, -38 - handleExtension, 3, -35 - handleExtension);
+  field.lineTo(4, -17);
+  field.closePath();
+  field.fill();
+  field.stroke();
+  field.fillStyle = "#8ab6cf";
+  field.fillRect(-1.8, -35 - handleExtension, 1.3, 13 + handleExtension);
+
+  // 穂先の縁から、動きに合わせて顔料が少しだけのぞく。
+  if (player.charge > 0) {
+    const dabX = bend + (sweep > 0 ? -1 : 1) * player.facing * 4.5;
+    field.fillStyle = pigment;
+    field.beginPath();
+    field.ellipse(dabX, -0.8, 1.5 + player.charge * 2.2, 0.85 + player.charge * 0.55, 0, 0, Math.PI * 2);
+    field.fill();
+  }
+
+  // 平筆の毛束は、柄を振る方向と反対にわずかにしなる。
+  field.fillStyle = "#f5dfae";
+  field.beginPath();
+  field.moveTo(-6, -12);
+  field.quadraticCurveTo(-6.5, -5, bend - 5, 0);
+  field.lineTo(bend + 5, 0);
+  field.quadraticCurveTo(bend * 0.55 + 7, -5, 6, -12);
+  field.closePath();
+  field.fill();
+  field.stroke();
+
+  field.fillStyle = pigment;
+  field.beginPath();
+  field.moveTo(bend * 0.52 - 5.5, -4.5);
+  field.quadraticCurveTo(bend * 0.65 - 1, -2.5, bend * 0.72 + 1, -4.1);
+  field.quadraticCurveTo(bend * 0.8 + 3, -5.1, bend * 0.75 + 6, -3.7);
+  field.quadraticCurveTo(bend + 5.8, -1.1, bend + 4.8, -0.5);
+  field.lineTo(bend - 4.8, -0.5);
+  field.fill();
+
+  field.fillStyle = "#aebbc1";
+  field.fillRect(-6, -20, 12, 8);
+  field.strokeRect(-6, -20, 12, 8);
+  field.fillStyle = "#ebf2ef";
+  field.fillRect(-5, -19, 6, 2);
+  field.fillStyle = "#6b828b";
+  field.fillRect(-5.5, -15, 11, 1);
+
+  if (player.fullChargeGlow > 0) {
+    const glow = player.fullChargeGlow / SETTINGS.fullChargeGlowSeconds;
+    field.globalAlpha *= reducedMotion?.matches ? 1 : Math.min(1, glow * 1.65);
+    field.translate(bend + 10, -8);
+    field.scale(1.3, 1.3);
+    field.strokeStyle = "#9b642c";
+    field.fillStyle = "#fff2be";
+    field.beginPath();
+    field.moveTo(0, -5);
+    field.lineTo(1.3, -1.3);
+    field.lineTo(4.5, 0);
+    field.lineTo(1.3, 1.3);
+    field.lineTo(0, 5);
+    field.lineTo(-1.3, 1.3);
+    field.lineTo(-4.5, 0);
+    field.lineTo(-1.3, -1.3);
+    field.closePath();
+    field.stroke();
+    field.fill();
+  }
+  field.restore();
 }
 
 function updatePieceCount() {
@@ -633,6 +822,7 @@ function drawPainting() {
 
 // 固定刻みで、画面の更新頻度が変わってもジャンプの高さを揃える。
 function frame(now) {
+  const input = microbit.poll();
   if (game.phase !== "title" && game.phase !== "cleared" && lastTime !== null) {
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     if (game.phase === "pullback") {
@@ -644,7 +834,11 @@ function frame(now) {
     }
     if (game.phase === "playing") accumulated += dt;
     while (accumulated >= SETTINGS.stepSeconds && game.phase === "playing") {
-      advancePlayer(SETTINGS.stepSeconds, keyboardDirection());
+      const sensorInput = document.hidden ? null : input;
+      applySensor(sensorInput);
+      const keyboard = keyboardDirection();
+      const direction = keys.has("ArrowLeft") || keys.has("ArrowRight") ? keyboard : sensorInput?.direction ?? 0;
+      advancePlayer(SETTINGS.stepSeconds, direction);
       advanceCamera(SETTINGS.stepSeconds);
       accumulated -= SETTINGS.stepSeconds;
     }
@@ -663,16 +857,17 @@ const controlKeys = new Set(["ArrowLeft", "ArrowRight", "Space"]);
 window.addEventListener("keydown", (event) => {
   if (game.phase !== "playing" || !controlKeys.has(event.code) || event.target.closest?.("button, a")) return;
   event.preventDefault();
-  if (event.code === "Space" && !event.repeat) beginCharge();
+  if (event.code === "Space" && !event.repeat && !game.player.chargeSource) beginCharge("keyboard");
   keys.add(event.code);
 });
 window.addEventListener("keyup", (event) => {
   if (!keys.delete(event.code)) return;
-  if (event.code === "Space") releaseJump();
+  if (event.code === "Space" && game.player.chargeSource === "keyboard") releaseJump();
 });
 window.addEventListener("blur", () => {
   keys.clear();
   cancelCharge();
+  game.player.sensorArmed = false;
 });
 document.querySelectorAll("[data-mode]").forEach((button) => {
   button.addEventListener("click", () => {
@@ -681,7 +876,17 @@ document.querySelectorAll("[data-mode]").forEach((button) => {
   });
 });
 byId("back-button").addEventListener("click", () => showScreen());
-byId("replay-button").addEventListener("click", () => showScreen());
+byId("practice-button").addEventListener("click", () => {
+  showScreen("practice");
+  byId("practice-guide").scrollIntoView({ block: "nearest" });
+});
+byId("replay-button").addEventListener("click", () => startGame(game.mode));
+byId("title-button").addEventListener("click", () => showScreen());
+byId("debug-button").addEventListener("click", (event) => {
+  setDebugOpen(byId("stage-controls").hidden);
+  // マウスで開いた直後も、Spaceでジャンプをためられるようにする。
+  if (event.detail > 0) stage.focus({ preventScroll: true });
+});
 
 if (sprite) {
   sprite.addEventListener("load", drawStage);

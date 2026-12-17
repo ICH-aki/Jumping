@@ -3,69 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bend Gallery | 名画を集めるジャンプゲーム</title>
+  <title>ART HOP | 名画を集めるジャンプゲーム</title>
   <link rel="stylesheet" href="style.css">
   <script src="assets/artworks.js" defer></script>
+  <script src="microbit/controller.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
   <main class="app">
-    <header class="masthead">
-      <div>
-        <h1>Bend Gallery</h1>
-        <p>指先で跳ねて、名画を完成させる。</p>
-      </div>
-      <div class="device">
-        <button type="button" class="quiet-button" disabled>micro:bit 接続</button>
-        <span>キーボード版</span>
-      </div>
-    </header>
-
-    <div>
-      <section class="card stage" aria-labelledby="stage-heading">
-        <header class="card-header">
-          <h2 id="stage-heading">絵画ステージ</h2>
-          <output class="piece-count" id="piece-count" aria-label="獲得ピース数"></output>
-          <button id="back-button" type="button" class="quiet-button" hidden>難易度選択に戻る</button>
-        </header>
-        <div class="stage-window">
-          <canvas id="stage" width="640" height="460" tabindex="-1" aria-label="足場を登りながら下から絵画を完成させるゲーム画面"></canvas>
-          <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
-            <div>
-              <h2 id="title-heading">難易度を選ぶ</h2>
-              <p>毎回ランダムに選ばれる名画を、足場を登って完成させよう。</p>
-              <div class="modes">
-                <button type="button" data-mode="easy"><strong>EASY</strong><span>ミスしたら直前の足場へ</span></button>
-                <button type="button" data-mode="hard"><strong>HARD</strong><span>落ちた場所から登り直す</span></button>
-              </div>
-            </div>
-          </section>
+    <section id="title-screen" class="title-screen" aria-labelledby="title-heading">
+      <div class="courtyard" aria-hidden="true"></div>
+      <div class="entry">
+        <div class="entry-intro">
+          <h1>ART HOP</h1>
+          <p>足場を登り、名画を完成させる。</p>
         </div>
-        <div id="stage-controls" class="stage-controls">
-          <div class="gauge">
-            <label for="charge">ジャンプ力</label>
-            <progress id="charge" max="100" value="0"></progress>
-            <output id="charge-value" for="charge">0%</output>
+
+        <section class="entry-section" aria-labelledby="title-heading">
+          <h2 id="title-heading">難易度を選ぶ</h2>
+          <div class="modes">
+            <button type="button" data-mode="easy">
+              <strong>EASY</strong><span>落ちたら直前の足場に戻る</span>
+            </button>
+            <button type="button" data-mode="hard">
+              <strong>HARD</strong><span>下へ落ちる。先は一つだけ見える</span>
+            </button>
           </div>
-          <p class="key-guide"><kbd>←</kbd> <kbd>→</kbd> 移動　<kbd>Space</kbd> 長押しでためる・離すと跳ぶ</p>
-          <p id="play-status" class="play-status" role="status">難易度を選ぶとスタートします。</p>
-        </div>
-      </section>
-    </div>
+          <p id="load-status" class="load-status" role="status" hidden>作品を読み込んでいます。</p>
+          <p id="asset-error" class="asset-error" role="status" hidden></p>
+        </section>
 
-    <section id="clear-screen" class="card clear-screen" aria-labelledby="clear-heading" hidden>
-      <div class="clear-copy">
-        <h2 id="clear-heading" tabindex="-1">絵画が完成しました</h2>
-        <dl class="art-info">
-          <div><dt>作品名</dt><dd id="art-title"></dd></div>
-          <div><dt>作者</dt><dd id="art-artist"></dd></div>
-          <div><dt>制作年</dt><dd id="art-year"></dd></div>
-        </dl>
-        <p><a id="art-source"></a></p>
-        <button id="replay-button" type="button" class="primary-button">もう一度遊ぶ</button>
+        <section class="entry-section" aria-labelledby="controls-heading">
+          <h2 id="controls-heading">遊び方</h2>
+          <dl class="instructions">
+            <div>
+              <dt><kbd aria-label="左矢印">←</kbd> <kbd aria-label="右矢印">→</kbd></dt><dd>左右に移動</dd>
+            </div>
+            <div><dt><kbd>Space</kbd></dt><dd>長押しでためる。離すと跳ぶ。</dd></div>
+          </dl>
+          <p class="landing-hint">光っている足場に着地すると、絵が一片ずつ現れます。</p>
+          <button id="practice-button" type="button" class="text-button">試し跳び</button>
+        </section>
+        <div class="device-control">
+          <button id="device-connect" type="button" class="text-button" aria-describedby="device-status">micro:bit 接続</button>
+          <p id="device-status" role="status">未接続。キーボードで遊べます。</p>
+          <div id="device-setup" class="device-setup" hidden>
+            <div>
+              <button id="device-quick" type="button" class="text-button" aria-describedby="device-quick-hint" disabled>新しいセンサーで簡単校正</button>
+              <p id="device-quick-hint">生値332を中心に、324〜340をまっすぐとして扱います。センサーを伸ばし、micro:bitを水平に持って押してください。</p>
+            </div>
+            <p>センサーを伸ばし、micro:bitを水平にして①を押します。次に、遊ぶときの姿勢まで曲げて②を押します。</p>
+            <div class="device-actions">
+              <button id="device-rest" type="button" class="text-button" disabled>① 伸ばした状態</button>
+              <button id="device-bent" type="button" class="text-button" disabled>② 曲げた状態</button>
+            </div>
+            <label><input id="device-invert" type="checkbox"> 傾きの左右を反転</label>
+            <p>傾けて移動。曲げてため、伸ばすと跳びます。</p>
+            <output id="device-preview" aria-live="off" aria-label="センサーの測定値"></output>
+          </div>
+        </div>
       </div>
     </section>
-    <p id="asset-error" class="asset-error" role="status" hidden></p>
+
+    <section id="play-view" class="play-view" aria-label="絵画ステージ" hidden>
+      <header id="practice-guide" class="practice-guide" hidden>
+        <h2>試し跳び</h2>
+        <p>micro:bitを左右に傾けて移動。曲げてため、伸ばすと跳びます。</p>
+        <p><kbd>←</kbd> <kbd>→</kbd> で移動。<kbd>Space</kbd> を長押しして離すとジャンプ。</p>
+      </header>
+      <div class="stage-frame">
+        <canvas id="stage" width="640" height="460" tabindex="-1" aria-label="足場を登りながら下から絵画を完成させるゲーム画面"></canvas>
+      </div>
+
+      <div id="play-toolbar" class="play-toolbar">
+        <button id="back-button" type="button" class="text-button">難易度選択に戻る</button>
+        <button id="debug-button" type="button" class="text-button" aria-expanded="false" aria-controls="stage-controls">デバッグ</button>
+      </div>
+
+      <aside id="stage-controls" class="stage-controls" aria-label="デバッグ情報" hidden>
+        <div class="gauge">
+          <label for="charge">ジャンプ力</label>
+          <progress id="charge" max="100" value="0"></progress>
+          <output id="charge-value" for="charge">0%</output>
+        </div>
+        <p id="piece-progress">獲得ピース <output id="piece-count" aria-label="獲得ピース数"></output></p>
+        <p id="play-status" role="status"></p>
+        <p id="device-debug" hidden></p>
+      </aside>
+
+      <section id="clear-screen" class="clear-screen" aria-labelledby="clear-heading" hidden>
+        <div class="exhibit-label">
+          <p class="exhibit-complete">絵画が完成しました</p>
+          <h2 id="clear-heading" tabindex="-1"><span id="art-title"></span></h2>
+          <p class="art-info"><span id="art-artist"></span><span id="art-year"></span></p>
+          <p class="art-credit"><a id="art-source"></a></p>
+        </div>
+        <div class="clear-actions">
+          <button id="replay-button" type="button" class="text-button">もう一度遊ぶ</button>
+          <button id="title-button" type="button" class="text-button">タイトルに戻る</button>
+        </div>
+        <p id="replay-status" class="load-status" role="status" hidden></p>
+      </section>
+    </section>
   </main>
 </body>
 </html>
