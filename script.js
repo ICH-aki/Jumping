@@ -206,6 +206,8 @@ let lastArtwork;
 const keys = new Set();
 const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 let audioContext;
+let audioOutput;
+let soundEnabled = true;
 let game;
 let lastTime = null;
 let accumulated = 0;
@@ -368,6 +370,7 @@ function showClearScreen() {
   byId("art-source").href = source;
   drawStage();
   byId("clear-screen").hidden = false;
+  playSound("clear");
   byId("clear-heading").focus({ preventScroll: true });
 }
 
@@ -382,34 +385,50 @@ function updateChargeGauge() {
   byId("charge-value").value = `${percent}%`;
 }
 
-// 難易度ボタンの操作をきっかけに、ブラウザーで音を鳴らせるようにする。
-function enablePieceSound() {
-  if (!window.AudioContext) return;
+// ボタン操作の中で音声を有効にする。
+function enableSound() {
+  if (!soundEnabled || !window.AudioContext) return;
   try {
     audioContext ??= new window.AudioContext();
+    if (!audioOutput) {
+      audioOutput = audioContext.createGain();
+      audioOutput.connect(audioContext.destination);
+    }
+    audioOutput.gain.value = 1;
     if (audioContext.state === "suspended") audioContext.resume().catch(() => {});
   } catch {
     // 音声が使えない環境でもゲームは続けられる。
   }
 }
 
-function playPieceSound() {
-  if (audioContext?.state !== "running") return;
+// 開始周波数、終了周波数、開始のずれ、音の長さ、音量。
+const SOUND_CUES = {
+  jump: [[245, 460, 0, 0.095, 0.041]],
+  land: [[180, 95, 0, 0.075, 0.038]],
+  charge: [[1046.5, 1046.5, 0, 0.115, 0.036]],
+  piece: [[523.25, 523.25, 0, 0.14, 0.065], [783.99, 783.99, 0.055, 0.14, 0.065]],
+  clear: [[523.25, 523.25, 0, 0.27, 0.06], [659.25, 659.25, 0.10, 0.27, 0.051],
+    [783.99, 783.99, 0.20, 0.32, 0.05], [1046.5, 1046.5, 0.30, 0.46, 0.045]],
+};
+
+function playSound(cue) {
+  if (!soundEnabled || !audioOutput || audioContext.state !== "running") return;
   const now = audioContext.currentTime;
-  // 低音から高音へ、短い2音を鳴らす。
-  for (const [frequency, offset] of [[523.25, 0], [783.99, 0.055]]) {
+  for (const [frequency, endFrequency, offset, duration, gain] of SOUND_CUES[cue]) {
     const start = now + offset;
+    const end = start + duration;
     const tone = audioContext.createOscillator();
     const volume = audioContext.createGain();
     tone.type = "sine";
-    tone.frequency.value = frequency;
+    tone.frequency.setValueAtTime(frequency, start);
+    tone.frequency.exponentialRampToValueAtTime(endFrequency, end);
     volume.gain.setValueAtTime(0, start);
-    volume.gain.linearRampToValueAtTime(0.065, start + 0.008);
-    volume.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+    volume.gain.linearRampToValueAtTime(gain, start + 0.008);
+    volume.gain.exponentialRampToValueAtTime(0.001, end);
     tone.connect(volume);
-    volume.connect(audioContext.destination);
+    volume.connect(audioOutput);
     tone.start(start);
-    tone.stop(start + 0.14);
+    tone.stop(end);
   }
 }
 
@@ -422,7 +441,10 @@ function setCharge(amount) {
   const player = game.player;
   const next = Math.min(1, amount);
   // 最大に達した瞬間だけ光らせる。最大のまま保持しても繰り返さない。
-  if (next === 1 && player.charge < 1) player.fullChargeGlow = SETTINGS.fullChargeGlowSeconds;
+  if (next === 1 && player.charge < 1) {
+    player.fullChargeGlow = SETTINGS.fullChargeGlowSeconds;
+    playSound("charge");
+  }
   player.charge = next;
 }
 
@@ -435,6 +457,7 @@ function releaseJump() {
   player.velocityY = -jumpSpeed * speedScale;
   player.support = null;
   player.stretch = 1;
+  playSound("jump");
   cancelCharge();
 }
 
@@ -475,14 +498,17 @@ function overlaps(x, surface) {
   return x + halfWidth > surface.x && x - halfWidth < surface.x + surface.width;
 }
 
-function landOn(surface) {
+function landOn(surface, audible = true) {
   const player = game.player;
   player.y = surface.y;
   player.velocityY = 0;
   player.support = surface;
   player.checkpoint = surface;
   player.stretch = 0;
-  if (surface.piece === null || game.pieces.has(surface.piece)) return;
+  if (surface.piece === null || game.pieces.has(surface.piece)) {
+    if (audible) playSound("land");
+    return;
+  }
 
   game.pieces.add(surface.piece);
   if (!reducedMotion?.matches) {
@@ -492,10 +518,12 @@ function landOn(surface) {
       elapsed: 0,
     });
   }
-  playPieceSound();
+  // 最後のピースでは、カメラが引いた後のクリア音に任せる。
+  const complete = game.pieces.size === game.pieceTotal;
+  if (!complete) playSound("piece");
   updatePieceCount();
   setStatus(`ピースを獲得しました（${game.pieces.size} / ${game.pieceTotal}）。`);
-  if (game.pieces.size === game.pieceTotal) {
+  if (complete) {
     if (game.reveals.size) game.phase = "finishing";
     else beginEnding();
   }
@@ -506,7 +534,7 @@ function returnToCheckpoint() {
   const surface = player.checkpoint;
   player.x = surface === floor ? game.startX : surface.x + surface.width / 2;
   cancelCharge();
-  landOn(surface);
+  landOn(surface, false);
   setStatus("EASY · 直前の足場に戻りました。");
 }
 
@@ -871,21 +899,39 @@ window.addEventListener("blur", () => {
 });
 document.querySelectorAll("[data-mode]").forEach((button) => {
   button.addEventListener("click", () => {
-    enablePieceSound();
+    enableSound();
     startGame(button.dataset.mode);
   });
 });
 byId("back-button").addEventListener("click", () => showScreen());
 byId("practice-button").addEventListener("click", () => {
+  enableSound();
   showScreen("practice");
   byId("practice-guide").scrollIntoView({ block: "nearest" });
 });
-byId("replay-button").addEventListener("click", () => startGame(game.mode));
+byId("replay-button").addEventListener("click", () => {
+  enableSound();
+  startGame(game.mode);
+});
 byId("title-button").addEventListener("click", () => showScreen());
 byId("debug-button").addEventListener("click", (event) => {
   setDebugOpen(byId("stage-controls").hidden);
   // マウスで開いた直後も、Spaceでジャンプをためられるようにする。
   if (event.detail > 0) stage.focus({ preventScroll: true });
+});
+
+const soundButtons = document.querySelectorAll("[data-sound-toggle]");
+soundButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) enableSound();
+    else if (audioOutput) audioOutput.gain.value = 0;
+    soundButtons.forEach((toggle) => {
+      toggle.setAttribute("aria-pressed", String(soundEnabled));
+      toggle.textContent = soundEnabled ? "効果音：オン" : "効果音：オフ";
+    });
+    if (game.phase === "playing") stage.focus({ preventScroll: true });
+  });
 });
 
 if (sprite) {

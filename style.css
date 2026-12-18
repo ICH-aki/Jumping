@@ -179,12 +179,18 @@ canvas { display: block; width: 100%; height: auto; background: #202e31; }
 }
 .practice-guide h2 { margin-bottom: 5px; color: var(--ink); font: 600 1.1rem/1.4 var(--serif); }
 
-.play-toolbar {
+.play-toolbar, .toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
+}
+
+.play-toolbar {
   padding: 7px 1px 0;
 }
+
+#practice-button + [data-sound-toggle] { margin-inline-start: 12px; }
 
 .text-button {
   padding: 7px 1px;

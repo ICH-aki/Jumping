@@ -43,6 +43,7 @@
           </dl>
           <p class="landing-hint">光っている足場に着地すると、絵が一片ずつ現れます。</p>
           <button id="practice-button" type="button" class="text-button">試し跳び</button>
+          <button type="button" class="text-button" data-sound-toggle aria-pressed="true" aria-label="効果音">効果音：オン</button>
         </section>
         <div class="device-control">
           <button id="device-connect" type="button" class="text-button" aria-describedby="device-status">micro:bit 接続</button>
@@ -77,7 +78,10 @@
 
       <div id="play-toolbar" class="play-toolbar">
         <button id="back-button" type="button" class="text-button">難易度選択に戻る</button>
-        <button id="debug-button" type="button" class="text-button" aria-expanded="false" aria-controls="stage-controls">デバッグ</button>
+        <div class="toolbar-actions">
+          <button type="button" class="text-button" data-sound-toggle aria-pressed="true" aria-label="効果音">効果音：オン</button>
+          <button id="debug-button" type="button" class="text-button" aria-expanded="false" aria-controls="stage-controls">デバッグ</button>
+        </div>
       </div>
 
       <aside id="stage-controls" class="stage-controls" aria-label="デバッグ情報" hidden>
